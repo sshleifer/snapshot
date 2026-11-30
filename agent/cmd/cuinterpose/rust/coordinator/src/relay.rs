@@ -850,6 +850,15 @@ mod tests {
         pods: Vec<Scripted>,
         deadline: Duration,
     ) -> Vec<(Result<()>, Scripted)> {
+        group_until(agent, mode, pods, SystemTime::now() + deadline)
+    }
+
+    fn group_until(
+        agent: &FakeAgent,
+        mode: Mode,
+        pods: Vec<Scripted>,
+        deadline: SystemTime,
+    ) -> Vec<(Result<()>, Scripted)> {
         let relays: Vec<Rank> = vec![0, 1, 2];
         let threads: Vec<_> = pods
             .into_iter()
@@ -858,7 +867,7 @@ mod tests {
                 let group = Group {
                     rank: pod.rank,
                     relays: relays.clone(),
-                    deadline: SystemTime::now() + deadline,
+                    deadline,
                 };
                 std::thread::spawn(move || (run(Some((session, group)), mode, &mut pod), pod))
             })
@@ -1199,8 +1208,9 @@ mod tests {
         pods[2].slow = Some(("PrepareMulticast", Duration::from_secs(2)));
         // The coordinator's clock runs behind the relays', so the session ends after the
         // relays find their deadline passed.
-        agent.expire_after(Duration::from_millis(1500));
-        let results = group(&agent, Mode::Prepare, pods, Duration::from_secs(1));
+        let deadline = SystemTime::now() + Duration::from_secs(1);
+        agent.expire_at(deadline + Duration::from_millis(500));
+        let results = group_until(&agent, Mode::Prepare, pods, deadline);
         for (result, _) in &results {
             let error = result.as_ref().unwrap_err();
             assert!(session::ended(error), "{error:#}");
@@ -1256,9 +1266,10 @@ mod tests {
         // Rank 2 never starts, as when its restore has not finished.
         let mut pods = pods();
         pods.pop();
-        agent.expire_after(Duration::from_millis(1500));
         let started = Instant::now();
-        let results = group(&agent, Mode::Inspect, pods, Duration::from_secs(1));
+        let deadline = SystemTime::now() + Duration::from_secs(1);
+        agent.expire_at(deadline + Duration::from_millis(500));
+        let results = group_until(&agent, Mode::Inspect, pods, deadline);
         assert!(started.elapsed() >= Duration::from_millis(900));
         let leader = format!("{:#}", results[0].0.as_ref().unwrap_err());
         assert!(
